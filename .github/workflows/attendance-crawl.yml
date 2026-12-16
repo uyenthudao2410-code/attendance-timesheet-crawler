@@ -28,15 +28,52 @@ jobs:
       DEBUG_MODE: "false"
 
     steps:
+      - name: Drop stale scheduled run outside slot window
+        id: schedule_gate
+        if: ${{ github.event_name == 'schedule' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # GitHub's schedule queue can run HOURS late, even crossing
+          # midnight in Asia/Ho_Chi_Minh. Match the watchdog windows.
+          cron="${{ github.event.schedule }}"
+          now_hm="$(TZ=Asia/Ho_Chi_Minh date +%H%M)"
+          case "$cron" in
+            "0 23 * * *")
+              slot="daily_2105"
+              if (( 10#$now_hm < 555 || 10#$now_hm > 800 )); then
+                echo "ATTENDANCE_SCHEDULE_STATE=stale_schedule_ignored cron=$cron slot=$slot local_hm=$now_hm"
+                echo "ATTENDANCE_SCHEDULE_SKIPPED=true" >> "$GITHUB_ENV"
+                exit 0
+              fi
+              ;;
+            "0 6 * * *")
+              slot="morning_1230"
+              if (( 10#$now_hm < 1255 || 10#$now_hm > 1500 )); then
+                echo "ATTENDANCE_SCHEDULE_STATE=stale_schedule_ignored cron=$cron slot=$slot local_hm=$now_hm"
+                echo "ATTENDANCE_SCHEDULE_SKIPPED=true" >> "$GITHUB_ENV"
+                exit 0
+              fi
+              ;;
+            *)
+              echo "Unsupported attendance schedule: $cron" >&2
+              exit 1
+              ;;
+          esac
+          echo "ATTENDANCE_SCHEDULE_STATE=within_slot_window cron=$cron slot=$slot local_hm=$now_hm"
+
       - name: Checkout
+        if: ${{ env.ATTENDANCE_SCHEDULE_SKIPPED != 'true' }}
         uses: actions/checkout@v7
 
       - name: Setup Node.js
+        if: ${{ env.ATTENDANCE_SCHEDULE_SKIPPED != 'true' }}
         uses: actions/setup-node@v7
         with:
           node-version: "22"
 
       - name: Resolve scheduled attendance request
+        if: ${{ env.ATTENDANCE_SCHEDULE_SKIPPED != 'true' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -125,12 +162,15 @@ jobs:
           fi
 
       - name: Install dependencies
+        if: ${{ env.ATTENDANCE_SCHEDULE_SKIPPED != 'true' }}
         run: npm install --no-audit --no-fund
 
       - name: Run parser and report tests
+        if: ${{ env.ATTENDANCE_SCHEDULE_SKIPPED != 'true' }}
         run: npm test
 
       - name: Validate private configuration
+        if: ${{ env.ATTENDANCE_SCHEDULE_SKIPPED != 'true' }}
         env:
           ATTENDANCE_ROSTER_JSON: ${{ secrets.ATTENDANCE_ROSTER_JSON }}
         shell: bash
@@ -148,23 +188,26 @@ jobs:
       # a temporary API outage. Otherwise an unplanned direct API miss could
       # return technical_error for one employee even though H5 is readable.
       - name: Preinstall read-only Chromium fallback
+        if: ${{ env.ATTENDANCE_SCHEDULE_SKIPPED != 'true' }}
         run: npx playwright install --with-deps chromium
 
       - name: Check whether browser fallback is required
         id: browser_preflight
+        if: ${{ env.ATTENDANCE_SCHEDULE_SKIPPED != 'true' }}
         env:
           ATTENDANCE_ROSTER_JSON: ${{ secrets.ATTENDANCE_ROSTER_JSON }}
         run: node scripts/browser-fallback-preflight.mjs
 
       - name: Crawl all attendance sources and wait for completion
         id: crawl_initial
+        if: ${{ env.ATTENDANCE_SCHEDULE_SKIPPED != 'true' }}
         continue-on-error: true
         env:
           ATTENDANCE_ROSTER_JSON: ${{ secrets.ATTENDANCE_ROSTER_JSON }}
         run: node scripts/attendance-crawl.mjs
 
       - name: Retry crawl once after initial failure
-        if: ${{ steps.crawl_initial.outcome == 'failure' }}
+        if: ${{ env.ATTENDANCE_SCHEDULE_SKIPPED != 'true' && steps.crawl_initial.outcome == 'failure' }}
         env:
           ATTENDANCE_ROSTER_JSON: ${{ secrets.ATTENDANCE_ROSTER_JSON }}
         shell: bash
@@ -175,6 +218,7 @@ jobs:
 
       - name: Verify crawl completion barrier for all 8 employees
         id: crawl_barrier
+        if: ${{ env.ATTENDANCE_SCHEDULE_SKIPPED != 'true' }}
         env:
           ATTENDANCE_ROSTER_JSON: ${{ secrets.ATTENDANCE_ROSTER_JSON }}
         shell: bash
@@ -233,14 +277,17 @@ jobs:
           NODE
 
       - name: Build canonical business report after crawl barrier
+        if: ${{ env.ATTENDANCE_SCHEDULE_SKIPPED != 'true' }}
         env:
           ATTENDANCE_ROSTER_JSON: ${{ secrets.ATTENDANCE_ROSTER_JSON }}
         run: node scripts/build-report-payload.mjs
 
       - name: Validate same-request fresh snapshot before visual generation
+        if: ${{ env.ATTENDANCE_SCHEDULE_SKIPPED != 'true' }}
         run: node scripts/validate-publication-freshness.mjs report
 
       - name: Resolve V24 native auto-publication
+        if: ${{ env.ATTENDANCE_SCHEDULE_SKIPPED != 'true' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -275,7 +322,7 @@ jobs:
       # eight-person read happens just before publication so Teams never uses
       # a snapshot left idle for 50 minutes or an unverified empty data source.
       - name: Wait until two minutes before Teams publication
-        if: ${{ env.ATTENDANCE_NATIVE_AUTO_PUBLISH == 'true' }}
+        if: ${{ env.ATTENDANCE_SCHEDULE_SKIPPED != 'true' && env.ATTENDANCE_NATIVE_AUTO_PUBLISH == 'true' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -301,13 +348,13 @@ jobs:
 
       - name: Verify browser fallback for final source refresh
         id: final_browser_preflight
-        if: ${{ env.ATTENDANCE_NATIVE_AUTO_PUBLISH == 'true' }}
+        if: ${{ env.ATTENDANCE_SCHEDULE_SKIPPED != 'true' && env.ATTENDANCE_NATIVE_AUTO_PUBLISH == 'true' }}
         env:
           ATTENDANCE_ROSTER_JSON: ${{ secrets.ATTENDANCE_ROSTER_JSON }}
         run: node scripts/browser-fallback-preflight.mjs
 
       - name: Recrawl all eight and require verified same-day source evidence
-        if: ${{ env.ATTENDANCE_NATIVE_AUTO_PUBLISH == 'true' }}
+        if: ${{ env.ATTENDANCE_SCHEDULE_SKIPPED != 'true' && env.ATTENDANCE_NATIVE_AUTO_PUBLISH == 'true' }}
         env:
           ATTENDANCE_ROSTER_JSON: ${{ secrets.ATTENDANCE_ROSTER_JSON }}
         shell: bash
@@ -331,7 +378,7 @@ jobs:
           done
 
       - name: Wait until exact Teams publication minute
-        if: ${{ env.ATTENDANCE_NATIVE_AUTO_PUBLISH == 'true' }}
+        if: ${{ env.ATTENDANCE_SCHEDULE_SKIPPED != 'true' && env.ATTENDANCE_NATIVE_AUTO_PUBLISH == 'true' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -355,6 +402,7 @@ jobs:
             echo "Fresh report validated; publication minute reached"
           fi
       - name: Publish V24 Adaptive Card to Teams
+        if: ${{ env.ATTENDANCE_SCHEDULE_SKIPPED != 'true' }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
           MS_TENANT_ID: ${{ secrets.MS_TENANT_ID }}
@@ -378,7 +426,7 @@ jobs:
         # Teams publication and before the purge. Best-effort, never fails
         # the run: the dashboard ingestion job downloads this artifact within
         # minutes and deletes it afterwards.
-        if: ${{ env.ATTENDANCE_NATIVE_AUTO_PUBLISH == 'true' && env.ATTENDANCE_NATIVE_ROUTE_CHECK != 'true' }}
+        if: ${{ env.ATTENDANCE_SCHEDULE_SKIPPED != 'true' && env.ATTENDANCE_NATIVE_AUTO_PUBLISH == 'true' && env.ATTENDANCE_NATIVE_ROUTE_CHECK != 'true' }}
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:

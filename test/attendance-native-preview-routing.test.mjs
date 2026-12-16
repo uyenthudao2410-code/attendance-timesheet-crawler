@@ -38,6 +38,8 @@ test('fixed UTC cron preserves 06:00 and 13:00 Vietnam crawl, with 06:50 and 13:
   assert.match(workflow,/timeout-minutes: 90/);
   assert.match(publisher,/status:'sending'/);
   assert.match(publisher,/GRAPH_POST_ACKNOWLEDGED/);
+  assert.ok(workflow.includes('ATTENDANCE_SCHEDULE_STATE=stale_schedule_ignored'));
+  assert.ok(workflow.includes('ATTENDANCE_SCHEDULE_SKIPPED=true'));
 });
 
 test('watchdog checks early, late, correct-target proof and exactly one bounded retry',()=>{

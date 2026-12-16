@@ -105,6 +105,30 @@ test('SCOPE LOCK: exact-slot watchdog windows remain enabled and fail closed',()
   assert.ok(watchdog.includes('slot_start="12:45"'));
 });
 
+test('SCOPE LOCK: stale scheduled crawl runs outside slot windows are safely ignored',()=>{
+  const gateIndex=workflow.indexOf('- name: Drop stale scheduled run outside slot window');
+  const checkoutIndex=workflow.indexOf('- name: Checkout');
+  assert.ok(gateIndex>=0&&checkoutIndex>gateIndex);
+  assert.ok(workflow.includes("if: ${{ github.event_name == 'schedule' }}"));
+  assert.ok(workflow.includes('ATTENDANCE_SCHEDULE_STATE=stale_schedule_ignored'));
+  assert.ok(workflow.includes('ATTENDANCE_SCHEDULE_SKIPPED=true'));
+  assert.ok(workflow.includes('10#$now_hm < 555 || 10#$now_hm > 800'));
+  assert.ok(workflow.includes('10#$now_hm < 1255 || 10#$now_hm > 1500'));
+  const stepsSection=workflow.slice(workflow.indexOf('\n    steps:\n'));
+  const stepBlocks=stepsSection.split('\n      - name: ').slice(1);
+  assert.ok(stepBlocks.length>=22);
+  assert.ok(stepBlocks[0].startsWith('Drop stale scheduled run outside slot window'));
+  const purgeBlock=stepBlocks[stepBlocks.length-1];
+  assert.ok(purgeBlock.startsWith('Purge private attendance output'));
+  assert.ok(purgeBlock.includes('if: always()'));
+  for(const block of stepBlocks.slice(1,-1)){
+    assert.ok(
+      block.includes("env.ATTENDANCE_SCHEDULE_SKIPPED != 'true'"),
+      'Step must skip on stale schedule: '+block.split('\n')[0]
+    );
+  }
+});
+
 test('SCOPE LOCK: 2 native charts, no avatar, and reversible detail layout',()=>{
   // Color-only accepted revision: Microsoft native categoricalBlue (not turquoise)
   // remains distinct from the unchanged afternoon categoricalGreen segments.

@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
-  "request_id": "watchdog-daily_2105-2026-12-25-20261225T225948Z-once",
-  "slot": "daily_2105",
-  "target_date": "2026-12-25",
-  "requested_at": "2026-12-25T22:59:48.000Z",
-  "reason": "svhome backup watchdog: previous-day report for 2026-12-25 still unpublished; fresh eight-person crawl, V24 publication only to the configured official Teams chat; no TEST, no design change, fail closed against duplicates via the publication receipt.",
+  "request_id": "watchdog-morning_1230-2026-12-26-20261226T060004Z-once",
+  "slot": "morning_1230",
+  "target_date": "2026-12-26",
+  "requested_at": "2026-12-26T06:00:04.000Z",
+  "reason": "svhome backup watchdog: current-day morning report for 2026-12-26 still unpublished; fresh eight-person crawl, V24 publication only to the configured official Teams chat; no TEST, no design change, fail closed against duplicates via the publication receipt.",
   "delivery": {
     "enabled": false
   }
